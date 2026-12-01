@@ -1,20 +1,57 @@
 {
-  projectRootFile = "flake.nix";
+  lib,
+  pkgs,
+  ...
+}:
+let
+  statix-fix = pkgs.writeShellScriptBin "statix-fix" ''
+    for file in "$@"; do
+      ${lib.getExe pkgs.statix} fix "$file"
+    done
+  '';
+in
+{
+  runtimeInputs = [
+    pkgs.deadnix
+    pkgs.go
+    pkgs.mdformat
+    pkgs.nixfmt-rs
+    pkgs.yamlfmt
+    statix-fix
+  ];
 
-  # See https://github.com/numtide/treefmt-nix#supported-programs
-  # go
-  programs.gofmt.enable = true;
-
-  # nix: format + lint (dead code, anti-patterns)
-  programs.nixfmt.enable = true;
-  programs.deadnix.enable = true;
-  programs.statix.enable = true;
-
-  # yaml
-  programs.yamlfmt.enable = true;
-  # Helm templates are not valid YAML before rendering.
-  settings.formatter.yamlfmt.excludes = [ "chart/templates/*" ];
-
-  # markdown
-  programs.mdformat.enable = true;
+  settings.formatter = {
+    gofmt = {
+      command = "gofmt";
+      options = [ "-w" ];
+      includes = [ "*.go" ];
+      excludes = [ "vendor/*" ];
+    };
+    nixfmt = {
+      command = "nixfmt";
+      includes = [ "*.nix" ];
+    };
+    deadnix = {
+      command = "deadnix";
+      options = [ "--edit" ];
+      includes = [ "*.nix" ];
+    };
+    statix = {
+      command = "statix-fix";
+      includes = [ "*.nix" ];
+    };
+    yamlfmt = {
+      command = "yamlfmt";
+      includes = [
+        "*.yaml"
+        "*.yml"
+      ];
+      # Helm templates are not valid YAML before rendering.
+      excludes = [ "chart/templates/*" ];
+    };
+    mdformat = {
+      command = "mdformat";
+      includes = [ "*.md" ];
+    };
+  };
 }

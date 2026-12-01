@@ -1,14 +1,9 @@
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    treefmt-nix = {
-      url = "github:numtide/treefmt-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
     nixbot = {
       url = "github:Mic92/nixbot";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.treefmt-nix.follows = "treefmt-nix";
     };
   };
 
@@ -16,7 +11,6 @@
     {
       self,
       nixpkgs,
-      treefmt-nix,
       nixbot,
       ...
     }:
@@ -25,7 +19,7 @@
       eachSystem =
         f: lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (system: f nixpkgs.legacyPackages.${system});
 
-      treefmtEval = eachSystem (pkgs: treefmt-nix.lib.evalModule pkgs ./nix/treefmt.nix);
+      treefmt = eachSystem (pkgs: pkgs.treefmt.withConfig ./nix/treefmt.nix);
     in
     {
       # Build executables. See https://nixos.org/manual/nixpkgs/stable/#sec-language-go
@@ -38,10 +32,10 @@
         default = pkgs.callPackage ./nix/devshell.nix { };
       });
 
-      formatter = eachSystem (pkgs: treefmtEval.${pkgs.stdenv.hostPlatform.system}.config.build.wrapper);
+      formatter = treefmt;
 
       checks = eachSystem (pkgs: {
-        formatting = treefmtEval.${pkgs.stdenv.hostPlatform.system}.config.build.check self;
+        formatting = treefmt.${pkgs.stdenv.hostPlatform.system}.check self;
         # surface the package (buildGoModule check phase runs go tests) and
         # image in `nix flake check` so nixbot builds them on every push
         inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) default image;

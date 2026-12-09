@@ -9,130 +9,100 @@ import (
 )
 
 func TestLoadConfig(t *testing.T) {
-	setAll := func(t *testing.T) {
+	setDefaults := func(t *testing.T) {
+		t.Helper()
 		t.Setenv("HARBOR_URL", "https://harbor.example.com")
 		t.Setenv("HARBOR_USERNAME", "robot$labeler")
 		t.Setenv("HARBOR_PASSWORD", "secret")
 		t.Setenv("CLUSTER_NAME", "prod")
+		t.Setenv("POD_PHASES", "")
+		t.Setenv("DRY_RUN", "")
 	}
 
-	t.Run("derives registry host from harbor url", func(t *testing.T) {
-		setAll(t)
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatalf("LoadConfig: %v", err)
-		}
-		if cfg.RegistryHost != "harbor.example.com" {
-			t.Errorf("RegistryHost = %q, want harbor.example.com", cfg.RegistryHost)
-		}
-	})
+	valid := []struct {
+		name  string
+		env   map[string]string
+		check func(t *testing.T, cfg Config)
+	}{
+		{
+			name: "derives registry host from harbor url",
+			check: func(t *testing.T, cfg Config) {
+				if cfg.RegistryHost != "harbor.example.com" || cfg.DryRun || cfg.PodPhases != nil {
+					t.Errorf("unexpected defaults: %+v", cfg)
+				}
+			},
+		},
+		{
+			name: "registry host keeps explicit port",
+			env:  map[string]string{"HARBOR_URL": "https://harbor.example.com:8443"},
+			check: func(t *testing.T, cfg Config) {
+				if cfg.RegistryHost != "harbor.example.com:8443" {
+					t.Errorf("RegistryHost = %q, want harbor.example.com:8443", cfg.RegistryHost)
+				}
+			},
+		},
+		{
+			name: "dry run accepts true case-insensitively",
+			env:  map[string]string{"DRY_RUN": "TRUE"},
+			check: func(t *testing.T, cfg Config) {
+				if !cfg.DryRun {
+					t.Error("DryRun = false, want true")
+				}
+			},
+		},
+		{
+			name: "pod phases canonicalized and trimmed in order",
+			env:  map[string]string{"POD_PHASES": " Running, succeeded "},
+			check: func(t *testing.T, cfg Config) {
+				want := []corev1.PodPhase{corev1.PodRunning, corev1.PodSucceeded}
+				if !reflect.DeepEqual(cfg.PodPhases, want) {
+					t.Errorf("PodPhases = %v, want %v", cfg.PodPhases, want)
+				}
+			},
+		},
+	}
 
-	t.Run("registry host keeps explicit port", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("HARBOR_URL", "https://harbor.example.com:8443")
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatalf("LoadConfig: %v", err)
-		}
-		if cfg.RegistryHost != "harbor.example.com:8443" {
-			t.Errorf("RegistryHost = %q, want harbor.example.com:8443", cfg.RegistryHost)
-		}
-	})
+	for _, tt := range valid {
+		t.Run(tt.name, func(t *testing.T) {
+			setDefaults(t)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := LoadConfig()
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+			tt.check(t, cfg)
+		})
+	}
 
-	t.Run("missing required variable fails", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("CLUSTER_NAME", "")
-		if _, err := LoadConfig(); err == nil {
-			t.Fatal("expected error for empty CLUSTER_NAME")
-		}
-	})
+	invalid := []struct {
+		name    string
+		key     string
+		val     string
+		wantErr string
+	}{
+		{"missing HARBOR_URL", "HARBOR_URL", "", "HARBOR_URL"},
+		{"missing HARBOR_USERNAME", "HARBOR_USERNAME", "", "HARBOR_USERNAME"},
+		{"missing HARBOR_PASSWORD", "HARBOR_PASSWORD", "", "HARBOR_PASSWORD"},
+		{"missing CLUSTER_NAME", "CLUSTER_NAME", "", "CLUSTER_NAME"},
+		{"invalid url", "HARBOR_URL", "not-a-url", "HARBOR_URL"},
+		{"invalid DRY_RUN", "DRY_RUN", "1", "DRY_RUN"},
+		{"unknown pod phase", "POD_PHASES", "Sleeping", "POD_PHASES"},
+		{"empty pod phase item", "POD_PHASES", "Running,,Failed", "POD_PHASES"},
+	}
 
-	t.Run("invalid url fails", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("HARBOR_URL", "not-a-url")
-		if _, err := LoadConfig(); err == nil {
-			t.Fatal("expected error for invalid HARBOR_URL")
-		}
-	})
-
-	t.Run("dry run accepts true case-insensitively", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("DRY_RUN", "TRUE")
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatalf("LoadConfig: %v", err)
-		}
-		if !cfg.DryRun {
-			t.Error("DryRun = false, want true")
-		}
-	})
-
-	t.Run("dry run rejects invalid value", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("DRY_RUN", "1")
-		_, err := LoadConfig()
-		if err == nil {
-			t.Fatal("expected error for invalid DRY_RUN")
-		}
-		if !strings.Contains(err.Error(), "DRY_RUN") {
-			t.Errorf("error %q does not mention DRY_RUN", err)
-		}
-	})
-
-	t.Run("pod phases unset yields nil", func(t *testing.T) {
-		setAll(t)
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatalf("LoadConfig: %v", err)
-		}
-		if cfg.PodPhases != nil {
-			t.Errorf("PodPhases = %v, want nil", cfg.PodPhases)
-		}
-	})
-
-	t.Run("pod phases single lowercase name canonicalized", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("POD_PHASES", "running")
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatalf("LoadConfig: %v", err)
-		}
-		want := []corev1.PodPhase{corev1.PodRunning}
-		if !reflect.DeepEqual(cfg.PodPhases, want) {
-			t.Errorf("PodPhases = %v, want %v", cfg.PodPhases, want)
-		}
-	})
-
-	t.Run("pod phases list trims whitespace and preserves order", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("POD_PHASES", " Running, succeeded ")
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatalf("LoadConfig: %v", err)
-		}
-		want := []corev1.PodPhase{corev1.PodRunning, corev1.PodSucceeded}
-		if !reflect.DeepEqual(cfg.PodPhases, want) {
-			t.Errorf("PodPhases = %v, want %v", cfg.PodPhases, want)
-		}
-	})
-
-	t.Run("pod phases unknown name fails", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("POD_PHASES", "Sleeping")
-		_, err := LoadConfig()
-		if err == nil {
-			t.Fatal("expected error for unknown pod phase")
-		}
-		if !strings.Contains(err.Error(), "POD_PHASES") {
-			t.Errorf("error %q does not mention POD_PHASES", err)
-		}
-	})
-
-	t.Run("pod phases empty item fails", func(t *testing.T) {
-		setAll(t)
-		t.Setenv("POD_PHASES", "Running,,Failed")
-		if _, err := LoadConfig(); err == nil {
-			t.Fatal("expected error for empty pod phase item")
-		}
-	})
+	for _, tt := range invalid {
+		t.Run(tt.name, func(t *testing.T) {
+			setDefaults(t)
+			t.Setenv(tt.key, tt.val)
+			_, err := LoadConfig()
+			if err == nil {
+				t.Fatalf("expected error for %s=%q", tt.key, tt.val)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error %q does not mention %s", err, tt.wantErr)
+			}
+		})
+	}
 }

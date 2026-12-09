@@ -32,14 +32,18 @@ func LoadConfig() (Config, error) {
 		Password:    os.Getenv("HARBOR_PASSWORD"),
 		ClusterName: os.Getenv("CLUSTER_NAME"),
 	}
-	for name, value := range map[string]string{
-		"HARBOR_URL":      cfg.HarborURL,
-		"HARBOR_USERNAME": cfg.Username,
-		"HARBOR_PASSWORD": cfg.Password,
-		"CLUSTER_NAME":    cfg.ClusterName,
-	} {
-		if value == "" {
-			return Config{}, fmt.Errorf("required environment variable %s is not set", name)
+	required := []struct {
+		name  string
+		value string
+	}{
+		{"HARBOR_URL", cfg.HarborURL},
+		{"HARBOR_USERNAME", cfg.Username},
+		{"HARBOR_PASSWORD", cfg.Password},
+		{"CLUSTER_NAME", cfg.ClusterName},
+	}
+	for _, r := range required {
+		if r.value == "" {
+			return Config{}, fmt.Errorf("required environment variable %s is not set", r.name)
 		}
 	}
 

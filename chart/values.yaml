@@ -1,8 +1,6 @@
 # fullname and name override
 fullnameOverride: ""
 nameOverride: ""
-# Namespace configuration
-namespaceOverride: "" # Specify a custom namespace if different from the release namespace
 # Add common Labels
 commonLabels: {}
 # Configuration for harbor-labeler Job
@@ -43,7 +41,6 @@ harborLabeler:
   schedule: "* * * * *"
   # Preview changes without writing to Harbor.
   dryRun: false
-  parallelism: 1
   failedJobsHistoryLimit: 10
   successfulJobsHistoryLimit: 5
   # request retries happen in the binary; the next schedule retries a failed run

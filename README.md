@@ -303,9 +303,8 @@ nix develop -c ./e2e/run.sh # Linux and docker required
 
 It covers what the fakes cannot: the Harbor v2 API contract, the `imageID`
 format real containerd reports, env/kubeconfig wiring, chart rendering,
-RBAC, in-cluster auth, the OCI image, same-digest repository promotion, and
-all three custom-CA sources. See [e2e/README.md](e2e/README.md) for exact
-scope, topology, and known gaps.
+RBAC, in-cluster auth, the OCI image, and same-digest repository promotion.
+See [e2e/README.md](e2e/README.md) for scope and known gaps.
 
 CI runs e2e on pull requests and pushes to `main` that touch code, chart,
 e2e, or Nix inputs, plus manual dispatch. nixbot runs `nix flake check`,

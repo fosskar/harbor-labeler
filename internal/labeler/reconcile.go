@@ -7,6 +7,26 @@ import (
 	"log"
 )
 
+// ImageDiscovery is the discovery surface Run needs; *KubeDiscovery
+// implements it.
+type ImageDiscovery interface {
+	RunningImages(ctx context.Context) ([]ArtifactRef, error)
+}
+
+// Run performs one full reconcile: it discovers the running artifacts in the
+// cluster and makes Harbor's "running-<cluster>" label reflect them.
+func Run(ctx context.Context, clusterName string, dryRun bool, discovery ImageDiscovery, harbor HarborAPI) error {
+	images, err := discovery.RunningImages(ctx)
+	if err != nil {
+		return fmt.Errorf("discovering running images: %w", err)
+	}
+	if err := Reconcile(ctx, harbor, images, clusterName, dryRun); err != nil {
+		return fmt.Errorf("reconcile: %w", err)
+	}
+	log.Printf("reconcile complete for cluster %s", clusterName)
+	return nil
+}
+
 // HarborAPI is the Harbor surface Reconcile needs; *Client implements it.
 type HarborAPI interface {
 	FindGlobalLabel(ctx context.Context, name string) (int64, bool, error)
@@ -92,7 +112,7 @@ func (p plan) apply(ctx context.Context, harbor HarborAPI, labelID int64, sweep 
 				skippedMissingProxyCount++
 				continue
 			}
-			if errors.Is(err, ErrArtifactNotFound) && !sweep.ProjectsListed() {
+			if errors.Is(err, ErrArtifactNotFound) && !sweep.ProjectsListed {
 				// decision 12 needs the project list to tell a proxy-cache
 				// miss from a deleted artifact; without it, assume the worse
 				log.Printf("warning: labeling %s failed, and no project list was available to rule out a proxy-cache miss: %v", artifact, err)

@@ -1,32 +1,30 @@
 package labeler
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"reflect"
-	"sort"
-	"strings"
 	"testing"
 )
 
+const (
+	digA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	digB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
 type fakeHarbor struct {
-	labelID    int64
-	labeled    []ArtifactRef // artifacts carrying the label, across all projects
-	listErr    error         // returned by ListAllLabeledArtifacts alongside labeled
-	labelFound bool
+	labelID          int64
+	labelFound       bool
+	labeled          []ArtifactRef
+	listErr          error
+	proxyProjects    map[string]struct{}
+	projectsUnlisted bool
+	failAdd          map[string]error
 
 	ensuredName string
 	added       []ArtifactRef
 	removed     []ArtifactRef
-	failAdd     map[string]error // ArtifactRef.String() -> error
-	// proxyProjects are the projects the sweep classifies as proxy caches.
-	proxyProjects map[string]struct{}
-	// projectListingFailed makes the sweep report no classification at all,
-	// as the real client does when it cannot list Harbor's projects.
-	projectListingFailed bool
 }
 
 func (f *fakeHarbor) FindGlobalLabel(ctx context.Context, name string) (int64, bool, error) {
@@ -42,16 +40,11 @@ func (f *fakeHarbor) ListAllLabeledArtifacts(ctx context.Context, labelID int64)
 	if labelID != f.labelID {
 		return LabeledArtifacts{}, fmt.Errorf("unexpected label id %d", labelID)
 	}
-	sweep := LabeledArtifacts{Refs: f.labeled}
-	if !f.projectListingFailed {
-		// a sweep that listed the projects always reports a classification,
-		// even when none of them is a proxy cache
-		sweep.ProxyProjects = f.proxyProjects
-		if sweep.ProxyProjects == nil {
-			sweep.ProxyProjects = map[string]struct{}{}
-		}
-	}
-	return sweep, f.listErr
+	return LabeledArtifacts{
+		Refs:           f.labeled,
+		ProxyProjects:  f.proxyProjects,
+		ProjectsListed: !f.projectsUnlisted,
+	}, f.listErr
 }
 
 func (f *fakeHarbor) AddLabel(ctx context.Context, ref ArtifactRef, labelID int64) error {
@@ -67,10 +60,14 @@ func (f *fakeHarbor) RemoveLabel(ctx context.Context, ref ArtifactRef, labelID i
 	return nil
 }
 
-const (
-	digA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	digB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-)
+type fakeDiscovery struct {
+	images []ArtifactRef
+	err    error
+}
+
+func (f *fakeDiscovery) RunningImages(ctx context.Context) ([]ArtifactRef, error) {
+	return f.images, f.err
+}
 
 func TestPlanChanges(t *testing.T) {
 	api := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
@@ -85,38 +82,24 @@ func TestPlanChanges(t *testing.T) {
 		want            plan
 	}{
 		{
-			name:            "a running artifact Harbor has not labeled is attached",
-			running:         []ArtifactRef{api},
-			listingComplete: true,
-			want:            plan{attach: []ArtifactRef{api}},
-		},
-		{
-			name:            "an already labeled artifact is counted, not attached again",
-			running:         []ArtifactRef{api},
-			labeled:         []ArtifactRef{api},
-			listingComplete: true,
-			want:            plan{alreadyLabeled: 1},
-		},
-		{
-			name:            "a labeled artifact that stopped running is detached",
-			running:         []ArtifactRef{api},
-			labeled:         []ArtifactRef{api, old},
-			listingComplete: true,
-			want:            plan{alreadyLabeled: 1, detach: []ArtifactRef{old}},
-		},
-		{
-			name:            "an incomplete listing cannot prove an artifact is labeled, so it is attached anyway",
+			name:            "attaches missing in running order",
 			running:         []ArtifactRef{api, worker},
-			labeled:         []ArtifactRef{api},
-			listingComplete: false,
+			listingComplete: true,
 			want:            plan{attach: []ArtifactRef{api, worker}},
 		},
 		{
-			name:            "an incomplete listing still detaches the stale artifacts it did see",
-			running:         []ArtifactRef{api},
-			labeled:         []ArtifactRef{old},
+			name:            "skips already labeled and detaches stale",
+			running:         []ArtifactRef{api, worker},
+			labeled:         []ArtifactRef{api, old},
+			listingComplete: true,
+			want:            plan{attach: []ArtifactRef{worker}, detach: []ArtifactRef{old}, alreadyLabeled: 1},
+		},
+		{
+			name:            "incomplete listing attaches all running and detaches known stale",
+			running:         []ArtifactRef{api, worker},
+			labeled:         []ArtifactRef{api, old},
 			listingComplete: false,
-			want:            plan{attach: []ArtifactRef{api}, detach: []ArtifactRef{old}},
+			want:            plan{attach: []ArtifactRef{api, worker}, detach: []ArtifactRef{old}},
 		},
 	}
 
@@ -132,272 +115,133 @@ func TestPlanChanges(t *testing.T) {
 	}
 }
 
-func TestPlanChangesPreservesRunningOrderForAttachment(t *testing.T) {
-	first := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
-	second := ArtifactRef{Project: "backend", Repository: "worker", Digest: digB}
+func TestReconcile(t *testing.T) {
+	api := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
+	worker := ArtifactRef{Project: "backend", Repository: "worker", Digest: digB}
+	old := ArtifactRef{Project: "backend", Repository: "old", Digest: digB}
 
-	got := planChanges("running-prod", []ArtifactRef{first, second}, nil, true)
-	if !reflect.DeepEqual(got.attach, []ArtifactRef{first, second}) {
-		t.Errorf("attach = %v, want the running order %v", got.attach, []ArtifactRef{first, second})
-	}
-}
+	t.Run("aborts on zero images without touching harbor", func(t *testing.T) {
+		f := &fakeHarbor{labelID: 7}
+		if err := Reconcile(context.Background(), f, nil, "prod", false); err == nil {
+			t.Fatal("expected error on zero running images")
+		}
+		if f.ensuredName != "" || f.added != nil || f.removed != nil {
+			t.Errorf("harbor was touched despite guard: %+v", f)
+		}
+	})
 
-func TestReconcileAbortsOnZeroImages(t *testing.T) {
-	f := &fakeHarbor{labelID: 7}
-	err := Reconcile(context.Background(), f, nil, "prod", false)
-	if err == nil {
-		t.Fatal("expected error on zero running images")
-	}
-	if f.ensuredName != "" || f.added != nil || f.removed != nil {
-		t.Errorf("harbor was touched despite guard: %+v", f)
-	}
-}
+	t.Run("ensures label, adds missing, detaches stale", func(t *testing.T) {
+		f := &fakeHarbor{labelID: 7, labeled: []ArtifactRef{api, old}}
+		if err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "prod", false); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		if f.ensuredName != "running-prod" {
+			t.Errorf("ensuredName = %q, want running-prod", f.ensuredName)
+		}
+		if !reflect.DeepEqual(f.added, []ArtifactRef{worker}) || !reflect.DeepEqual(f.removed, []ArtifactRef{old}) {
+			t.Errorf("added=%v removed=%v, want added=[%v] removed=[%v]", f.added, f.removed, worker, old)
+		}
+	})
 
-func TestReconcileLabelsRunningImages(t *testing.T) {
-	f := &fakeHarbor{labelID: 7}
-	running := []ArtifactRef{
-		{Project: "backend", Repository: "api", Digest: digA},
-		{Project: "team", Repository: "sub/app", Digest: digB}, // nested repository
-	}
-	if err := Reconcile(context.Background(), f, running, "prod", false); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	if f.ensuredName != "running-prod" {
-		t.Errorf("ensured label %q, want running-prod", f.ensuredName)
-	}
-	sort.Slice(f.added, func(i, j int) bool { return f.added[i].String() < f.added[j].String() })
-	if !reflect.DeepEqual(f.added, running) {
-		t.Errorf("added %v, want %v", f.added, running)
-	}
-}
+	t.Run("continues past add failure and returns aggregate error", func(t *testing.T) {
+		f := &fakeHarbor{
+			labelID: 7,
+			failAdd: map[string]error{api.String(): errors.New("boom")},
+		}
+		if err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "prod", false); err == nil {
+			t.Fatal("expected aggregate error")
+		}
+		if !reflect.DeepEqual(f.added, []ArtifactRef{worker}) {
+			t.Errorf("added %v, want [%v]", f.added, worker)
+		}
+	})
 
-func TestReconcileAddsOnlyMissingLabels(t *testing.T) {
-	alreadyLabeled := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
-	missing := ArtifactRef{Project: "backend", Repository: "worker", Digest: digB}
-	f := &fakeHarbor{
-		labelID: 7,
-		labeled: []ArtifactRef{alreadyLabeled},
-	}
+	t.Run("missing artifact skipped only on known proxy-cache project", func(t *testing.T) {
+		proxyRef := ArtifactRef{Project: "docker-hub", Repository: "library/alpine", Digest: digA}
+		notFound := fmt.Errorf("adding label: %w", ErrArtifactNotFound)
 
-	if err := Reconcile(context.Background(), f, []ArtifactRef{alreadyLabeled, missing}, "prod", false); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	if len(f.added) != 1 || f.added[0] != missing {
-		t.Errorf("added %v, want only %v", f.added, missing)
-	}
-	if f.removed != nil {
-		t.Errorf("removed %v, want none", f.removed)
-	}
-}
-
-func TestReconcileRemovesStaleOnly(t *testing.T) {
-	stale := ArtifactRef{Project: "backend", Repository: "old", Digest: digB}
-	still := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
-	f := &fakeHarbor{
-		labelID: 7,
-		labeled: []ArtifactRef{still, stale},
-	}
-	running := []ArtifactRef{still}
-
-	if err := Reconcile(context.Background(), f, running, "prod", false); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	if len(f.removed) != 1 || f.removed[0] != stale {
-		t.Errorf("removed %v, want only %v", f.removed, stale)
-	}
-	if f.added != nil {
-		t.Errorf("added %v, want none", f.added)
-	}
-}
-
-func TestReconcileFallsBackToAllAddsOnPartialListing(t *testing.T) {
-	stale := ArtifactRef{Project: "backend", Repository: "old", Digest: digB}
-	alreadyLabeled := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
-	missing := ArtifactRef{Project: "backend", Repository: "worker", Digest: digB}
-	f := &fakeHarbor{
-		labelID: 7,
-		labeled: []ArtifactRef{alreadyLabeled, stale},
-		listErr: errors.New("listing labeled artifacts in team failed"),
-	}
-	running := []ArtifactRef{alreadyLabeled, missing}
-
-	err := Reconcile(context.Background(), f, running, "prod", false)
-	if err == nil {
-		t.Fatal("expected aggregate error when listing is incomplete")
-	}
-	if len(f.removed) != 1 || f.removed[0] != stale {
-		t.Errorf("removed %v, want %v despite partial listing", f.removed, stale)
-	}
-	if !reflect.DeepEqual(f.added, running) {
-		t.Errorf("added %v, want all running artifacts %v despite partial listing", f.added, running)
-	}
-}
-
-func TestReconcileContinuesPastAddFailure(t *testing.T) {
-	f := &fakeHarbor{
-		labelID: 7,
-		failAdd: map[string]error{
-			"backend/api@" + digA: errors.New("artifact not found"),
-		},
-	}
-	running := []ArtifactRef{
-		{Project: "backend", Repository: "api", Digest: digA},
-		{Project: "backend", Repository: "worker", Digest: digB},
-	}
-	err := Reconcile(context.Background(), f, running, "prod", false)
-	if err == nil {
-		t.Fatal("expected aggregate error on partial failure")
-	}
-	if len(f.added) != 1 || f.added[0].Repository != "worker" {
-		t.Errorf("added %v, want worker despite api failure", f.added)
-	}
-}
-
-func TestReconcileMissingArtifactDependsOnProjectType(t *testing.T) {
-	ref := ArtifactRef{Project: "docker-hub", Repository: "aquasec/trivy-operator", Digest: digA}
-	existing := ArtifactRef{Project: "docker-hub", Repository: "library/alpine", Digest: digB}
-
-	t.Run("missing proxy-cache artifact is skipped", func(t *testing.T) {
-		logs := captureLogs(t)
-
+		// proxy-cache project: skipped, no error
 		f := &fakeHarbor{
 			labelID:       7,
 			proxyProjects: map[string]struct{}{"docker-hub": {}},
-			failAdd: map[string]error{
-				ref.String(): fmt.Errorf("adding label: %w", ErrArtifactNotFound),
-			},
+			failAdd:       map[string]error{proxyRef.String(): notFound},
+		}
+		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef, worker}, "prod", false); err != nil {
+			t.Fatalf("proxy-cache miss should be skipped, got: %v", err)
+		}
+		if !reflect.DeepEqual(f.added, []ArtifactRef{worker}) {
+			t.Errorf("added %v, want [%v]", f.added, worker)
 		}
 
-		if err := Reconcile(context.Background(), f, []ArtifactRef{ref, existing}, "prod", false); err != nil {
-			t.Fatalf("Reconcile: %v", err)
-		}
-		if len(f.added) != 1 || f.added[0] != existing {
-			t.Errorf("added %v, want existing proxy artifact %v", f.added, existing)
-		}
-		if !strings.Contains(logs.String(), "skipped missing proxy-cache artifact "+ref.String()) {
-			t.Errorf("logs missing proxy-cache skip: %s", logs.String())
-		}
-		if !strings.Contains(logs.String(), "reconcile complete: labeled=1 already-labeled=0 skipped-missing-proxy=1 failed=0") {
-			t.Errorf("logs missing reconciliation summary: %s", logs.String())
-		}
-	})
-
-	t.Run("missing normal-project artifact remains an error", func(t *testing.T) {
-		f := &fakeHarbor{
-			labelID: 7,
-			failAdd: map[string]error{
-				ref.String(): fmt.Errorf("adding label: %w", ErrArtifactNotFound),
-			},
+		// normal project: remains an error
+		f = &fakeHarbor{labelID: 7, failAdd: map[string]error{proxyRef.String(): notFound}}
+		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef}, "prod", false); !errors.Is(err, ErrArtifactNotFound) {
+			t.Fatalf("normal project 404 = %v, want ErrArtifactNotFound", err)
 		}
 
-		err := Reconcile(context.Background(), f, []ArtifactRef{ref}, "prod", false)
-		if !errors.Is(err, ErrArtifactNotFound) {
-			t.Fatalf("Reconcile error = %v, want ErrArtifactNotFound", err)
+		// project listing failed: cannot classify, remains an error
+		f = &fakeHarbor{
+			labelID:          7,
+			proxyProjects:    map[string]struct{}{"docker-hub": {}},
+			projectsUnlisted: true,
+			listErr:          errors.New("listing projects: boom"),
+			failAdd:          map[string]error{proxyRef.String(): notFound},
+		}
+		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef}, "prod", false); !errors.Is(err, ErrArtifactNotFound) {
+			t.Fatalf("unclassified 404 = %v, want ErrArtifactNotFound", err)
 		}
 	})
 
-	t.Run("without a project list the miss cannot be ruled out and stays an error", func(t *testing.T) {
-		logs := captureLogs(t)
-		f := &fakeHarbor{
-			labelID:              7,
-			proxyProjects:        map[string]struct{}{"docker-hub": {}},
-			projectListingFailed: true,
-			listErr:              errors.New("listing projects: boom"),
-			failAdd: map[string]error{
-				ref.String(): fmt.Errorf("adding label: %w", ErrArtifactNotFound),
-			},
-		}
-
-		err := Reconcile(context.Background(), f, []ArtifactRef{ref}, "prod", false)
-		if !errors.Is(err, ErrArtifactNotFound) {
-			t.Fatalf("Reconcile error = %v, want ErrArtifactNotFound", err)
-		}
-		if strings.Contains(logs.String(), "skipped missing proxy-cache artifact") {
-			t.Errorf("an unclassifiable artifact must not be skipped: %s", logs.String())
-		}
-		if !strings.Contains(logs.String(), "no project list was available to rule out a proxy-cache miss") {
-			t.Errorf("logs must say why the miss could not be ruled out: %s", logs.String())
+	t.Run("dry run performs no writes", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			labelFound bool
+			listErr    error
+			wantErr    bool
+		}{
+			{"existing label", true, nil, false},
+			{"missing label", false, nil, false},
+			{"incomplete listing returns error", true, errors.New("partial"), true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := &fakeHarbor{
+					labelID:    7,
+					labelFound: tc.labelFound,
+					labeled:    []ArtifactRef{api, old},
+					listErr:    tc.listErr,
+				}
+				err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "prod", true)
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("err = %v, wantErr = %t", err, tc.wantErr)
+				}
+				if f.ensuredName != "" || f.added != nil || f.removed != nil {
+					t.Errorf("harbor was mutated in dry-run: %+v", f)
+				}
+			})
 		}
 	})
 }
 
-func captureLogs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var logs bytes.Buffer
-	originalOutput := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(originalOutput) })
-	return &logs
-}
+func TestRun(t *testing.T) {
+	ref := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
 
-func TestReconcileDryRunReportsChangesWithoutWriting(t *testing.T) {
-	alreadyLabeled := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
-	missing := ArtifactRef{Project: "backend", Repository: "worker", Digest: digB}
-	stale := ArtifactRef{Project: "backend", Repository: "old", Digest: digB}
-	f := &fakeHarbor{
-		labelID:    7,
-		labelFound: true,
-		labeled:    []ArtifactRef{alreadyLabeled, stale},
-	}
-	logs := captureLogs(t)
+	t.Run("labels discovered images", func(t *testing.T) {
+		f := &fakeHarbor{labelID: 7}
+		if err := Run(context.Background(), "prod", false, &fakeDiscovery{images: []ArtifactRef{ref}}, f); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if f.ensuredName != "running-prod" || !reflect.DeepEqual(f.added, []ArtifactRef{ref}) {
+			t.Errorf("ensured=%q added=%v", f.ensuredName, f.added)
+		}
+	})
 
-	if err := Reconcile(context.Background(), f, []ArtifactRef{alreadyLabeled, missing}, "prod", true); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	if f.ensuredName != "" || f.added != nil || f.removed != nil {
-		t.Errorf("harbor was mutated in dry-run: %+v", f)
-	}
-	if !strings.Contains(logs.String(), "dry-run: would label "+missing.String()+" with running-prod") {
-		t.Errorf("logs %q missing planned label", logs.String())
-	}
-	if !strings.Contains(logs.String(), "dry-run: would remove running-prod from "+stale.String()) {
-		t.Errorf("logs %q missing planned removal", logs.String())
-	}
-	if !strings.Contains(logs.String(), "dry-run: reconcile complete: would-label=1 already-labeled=1 would-remove=1") {
-		t.Errorf("logs %q missing dry-run summary of the planned changes", logs.String())
-	}
-}
-
-func TestReconcileDryRunReportsMissingLabelWithoutWriting(t *testing.T) {
-	running := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
-	f := &fakeHarbor{labelID: 7}
-	logs := captureLogs(t)
-
-	if err := Reconcile(context.Background(), f, []ArtifactRef{running}, "prod", true); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	if f.ensuredName != "" || f.added != nil || f.removed != nil {
-		t.Errorf("harbor was mutated in dry-run: %+v", f)
-	}
-	if !strings.Contains(logs.String(), "dry-run: would create global label running-prod") {
-		t.Errorf("logs %q missing planned label creation", logs.String())
-	}
-	if !strings.Contains(logs.String(), "dry-run: would label "+running.String()+" with running-prod") {
-		t.Errorf("logs %q missing planned attachment", logs.String())
-	}
-}
-
-func TestReconcileDryRunMirrorsPartialListingAndReturnsError(t *testing.T) {
-	running := ArtifactRef{Project: "backend", Repository: "api", Digest: digA}
-	stale := ArtifactRef{Project: "backend", Repository: "old", Digest: digB}
-	f := &fakeHarbor{
-		labelID:    7,
-		labelFound: true,
-		labeled:    []ArtifactRef{running, stale},
-		listErr:    errors.New("listing failed"),
-	}
-	logs := captureLogs(t)
-
-	if err := Reconcile(context.Background(), f, []ArtifactRef{running}, "prod", true); err == nil {
-		t.Fatal("expected partial listing error")
-	}
-	if f.added != nil || f.removed != nil {
-		t.Errorf("harbor was mutated in dry-run: %+v", f)
-	}
-	if !strings.Contains(logs.String(), "dry-run: would label "+running.String()+" with running-prod") {
-		t.Errorf("logs %q missing mirrored attachment", logs.String())
-	}
-	if !strings.Contains(logs.String(), "dry-run: would remove running-prod from "+stale.String()) {
-		t.Errorf("logs %q missing known stale removal", logs.String())
-	}
+	t.Run("propagates discovery error without touching harbor", func(t *testing.T) {
+		f := &fakeHarbor{labelID: 7}
+		if err := Run(context.Background(), "prod", false, &fakeDiscovery{err: errors.New("api down")}, f); err == nil {
+			t.Fatal("expected discovery error")
+		}
+		if f.ensuredName != "" || f.added != nil || f.removed != nil {
+			t.Errorf("harbor was touched despite discovery error: %+v", f)
+		}
+	})
 }

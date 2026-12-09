@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	maxAttempts = 3
-	pageSize    = 100
+	maxAttempts     = 3
+	defaultPageSize = 100
 )
 
 // ErrArtifactNotFound indicates that Harbor has no artifact for a label operation.
@@ -40,6 +40,7 @@ type Client struct {
 	password   string
 	http       *http.Client
 	retryDelay time.Duration
+	pageSize   int
 }
 
 // ArtifactRef identifies one artifact in Harbor by digest.
@@ -65,6 +66,7 @@ func NewClient(harborURL, username, password string) (*Client, error) {
 		password:   password,
 		http:       &http.Client{Timeout: 30 * time.Second},
 		retryDelay: 2 * time.Second,
+		pageSize:   defaultPageSize,
 	}, nil
 }
 
@@ -130,10 +132,14 @@ func getAllPages[T any](ctx context.Context, c *Client, rawURL string, out *[]T)
 	if err != nil {
 		return fmt.Errorf("parsing pagination URL: %w", err)
 	}
+	size := c.pageSize
+	if size <= 0 {
+		size = defaultPageSize
+	}
 	for page := 1; ; page++ {
 		query := u.Query()
 		query.Set("page", strconv.Itoa(page))
-		query.Set("page_size", strconv.Itoa(pageSize))
+		query.Set("page_size", strconv.Itoa(size))
 		u.RawQuery = query.Encode()
 
 		var items []T
@@ -141,7 +147,7 @@ func getAllPages[T any](ctx context.Context, c *Client, rawURL string, out *[]T)
 			return err
 		}
 		*out = append(*out, items...)
-		if len(items) < pageSize {
+		if len(items) < size {
 			return nil
 		}
 	}
@@ -204,26 +210,20 @@ func (c *Client) EnsureGlobalLabel(ctx context.Context, name string) (int64, err
 }
 
 // LabeledArtifacts is the result of one sweep over Harbor's projects: every
-// artifact carrying the label, and the projects that are proxy caches. Both
-// come from the same project listing, so a sweep that could not list the
-// projects reports neither.
+// artifact carrying the label, and the projects that are proxy caches.
 type LabeledArtifacts struct {
-	Refs          []ArtifactRef
-	ProxyProjects map[string]struct{}
+	Refs           []ArtifactRef
+	ProxyProjects  map[string]struct{}
+	ProjectsListed bool
 }
 
-// IsProxyCacheProject reports whether the sweep listed project as a proxy
-// cache. A sweep whose project listing failed knows of no proxy caches and
-// answers false for every project.
+// IsProxyCacheProject reports whether the sweep listed project as a proxy cache.
 func (l LabeledArtifacts) IsProxyCacheProject(project string) bool {
+	if !l.ProjectsListed {
+		return false
+	}
 	_, ok := l.ProxyProjects[project]
 	return ok
-}
-
-// ProjectsListed reports whether the sweep managed to list Harbor's
-// projects. A sweep that did not cannot classify any project.
-func (l LabeledArtifacts) ProjectsListed() bool {
-	return l.ProxyProjects != nil
 }
 
 // ListAllLabeledArtifacts sweeps every project for artifacts carrying the
@@ -236,7 +236,10 @@ func (c *Client) ListAllLabeledArtifacts(ctx context.Context, labelID int64) (La
 		return LabeledArtifacts{}, fmt.Errorf("listing projects: %w", err)
 	}
 
-	sweep := LabeledArtifacts{ProxyProjects: make(map[string]struct{})}
+	sweep := LabeledArtifacts{
+		ProxyProjects:  make(map[string]struct{}),
+		ProjectsListed: true,
+	}
 	for _, project := range projects {
 		if project.IsProxyCache() {
 			sweep.ProxyProjects[project.Name] = struct{}{}

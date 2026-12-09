@@ -14,16 +14,16 @@ type ImageDiscovery interface {
 }
 
 // Run performs one full reconcile: it discovers the running artifacts in the
-// cluster and makes Harbor's "running-<cluster>" label reflect them.
-func Run(ctx context.Context, clusterName string, dryRun bool, discovery ImageDiscovery, harbor HarborAPI) error {
+// cluster and makes Harbor's labelName reflect them.
+func Run(ctx context.Context, labelName string, dryRun bool, discovery ImageDiscovery, harbor HarborAPI) error {
 	images, err := discovery.RunningImages(ctx)
 	if err != nil {
 		return fmt.Errorf("discovering running images: %w", err)
 	}
-	if err := Reconcile(ctx, harbor, images, clusterName, dryRun); err != nil {
+	if err := Reconcile(ctx, harbor, images, labelName, dryRun); err != nil {
 		return fmt.Errorf("reconcile: %w", err)
 	}
-	log.Printf("reconcile complete for cluster %s", clusterName)
+	log.Printf("reconcile complete for label %s", labelName)
 	return nil
 }
 
@@ -142,15 +142,14 @@ func (p plan) apply(ctx context.Context, harbor HarborAPI, labelID int64, sweep 
 	return errors.Join(errs...)
 }
 
-// Reconcile makes Harbor's "running-<cluster>" label reflect the running set.
-// It works out the label changes the cluster needs, then either applies them
-// or, in dry-run, only reports them.
-func Reconcile(ctx context.Context, harbor HarborAPI, running []ArtifactRef, clusterName string, dryRun bool) error {
+// Reconcile makes Harbor's labelName reflect the running set. It works out
+// the label changes the cluster needs, then either applies them or, in
+// dry-run, only reports them.
+func Reconcile(ctx context.Context, harbor HarborAPI, running []ArtifactRef, labelName string, dryRun bool) error {
 	if len(running) == 0 {
 		return errors.New("no running images found in cluster; refusing to strip all labels (is pod discovery broken?)")
 	}
 
-	labelName := "running-" + clusterName
 	var (
 		labelID int64
 		err     error

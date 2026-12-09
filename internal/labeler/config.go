@@ -11,11 +11,13 @@ import (
 
 // Config holds everything harbor-labeler needs, sourced from the environment.
 type Config struct {
-	HarborURL   string
-	Username    string
-	Password    string
-	ClusterName string
-	DryRun      bool
+	HarborURL string
+	Username  string
+	Password  string
+	// LabelName is the Harbor global label managed by this run: LABEL_NAME if
+	// set, otherwise "running-" + CLUSTER_NAME.
+	LabelName string
+	DryRun    bool
 	// RegistryHost is derived from HarborURL; only images pulled from this
 	// host are considered.
 	RegistryHost string
@@ -27,10 +29,9 @@ type Config struct {
 // LoadConfig reads and validates the required environment variables.
 func LoadConfig() (Config, error) {
 	cfg := Config{
-		HarborURL:   os.Getenv("HARBOR_URL"),
-		Username:    os.Getenv("HARBOR_USERNAME"),
-		Password:    os.Getenv("HARBOR_PASSWORD"),
-		ClusterName: os.Getenv("CLUSTER_NAME"),
+		HarborURL: os.Getenv("HARBOR_URL"),
+		Username:  os.Getenv("HARBOR_USERNAME"),
+		Password:  os.Getenv("HARBOR_PASSWORD"),
 	}
 	required := []struct {
 		name  string
@@ -39,12 +40,19 @@ func LoadConfig() (Config, error) {
 		{"HARBOR_URL", cfg.HarborURL},
 		{"HARBOR_USERNAME", cfg.Username},
 		{"HARBOR_PASSWORD", cfg.Password},
-		{"CLUSTER_NAME", cfg.ClusterName},
 	}
 	for _, r := range required {
 		if r.value == "" {
 			return Config{}, fmt.Errorf("required environment variable %s is not set", r.name)
 		}
+	}
+
+	if label := os.Getenv("LABEL_NAME"); label != "" {
+		cfg.LabelName = label
+	} else if cluster := os.Getenv("CLUSTER_NAME"); cluster != "" {
+		cfg.LabelName = "running-" + cluster
+	} else {
+		return Config{}, fmt.Errorf("required environment variable CLUSTER_NAME or LABEL_NAME is not set")
 	}
 
 	u, err := url.Parse(cfg.HarborURL)

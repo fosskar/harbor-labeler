@@ -122,7 +122,7 @@ func TestReconcile(t *testing.T) {
 
 	t.Run("aborts on zero images without touching harbor", func(t *testing.T) {
 		f := &fakeHarbor{labelID: 7}
-		if err := Reconcile(context.Background(), f, nil, "prod", false); err == nil {
+		if err := Reconcile(context.Background(), f, nil, "running-prod", false); err == nil {
 			t.Fatal("expected error on zero running images")
 		}
 		if f.ensuredName != "" || f.added != nil || f.removed != nil {
@@ -132,7 +132,7 @@ func TestReconcile(t *testing.T) {
 
 	t.Run("ensures label, adds missing, detaches stale", func(t *testing.T) {
 		f := &fakeHarbor{labelID: 7, labeled: []ArtifactRef{api, old}}
-		if err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "prod", false); err != nil {
+		if err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "running-prod", false); err != nil {
 			t.Fatalf("Reconcile: %v", err)
 		}
 		if f.ensuredName != "running-prod" {
@@ -148,7 +148,7 @@ func TestReconcile(t *testing.T) {
 			labelID: 7,
 			failAdd: map[string]error{api.String(): errors.New("boom")},
 		}
-		if err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "prod", false); err == nil {
+		if err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "running-prod", false); err == nil {
 			t.Fatal("expected aggregate error")
 		}
 		if !reflect.DeepEqual(f.added, []ArtifactRef{worker}) {
@@ -166,7 +166,7 @@ func TestReconcile(t *testing.T) {
 			proxyProjects: map[string]struct{}{"docker-hub": {}},
 			failAdd:       map[string]error{proxyRef.String(): notFound},
 		}
-		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef, worker}, "prod", false); err != nil {
+		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef, worker}, "running-prod", false); err != nil {
 			t.Fatalf("proxy-cache miss should be skipped, got: %v", err)
 		}
 		if !reflect.DeepEqual(f.added, []ArtifactRef{worker}) {
@@ -175,7 +175,7 @@ func TestReconcile(t *testing.T) {
 
 		// normal project: remains an error
 		f = &fakeHarbor{labelID: 7, failAdd: map[string]error{proxyRef.String(): notFound}}
-		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef}, "prod", false); !errors.Is(err, ErrArtifactNotFound) {
+		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef}, "running-prod", false); !errors.Is(err, ErrArtifactNotFound) {
 			t.Fatalf("normal project 404 = %v, want ErrArtifactNotFound", err)
 		}
 
@@ -187,7 +187,7 @@ func TestReconcile(t *testing.T) {
 			listErr:          errors.New("listing projects: boom"),
 			failAdd:          map[string]error{proxyRef.String(): notFound},
 		}
-		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef}, "prod", false); !errors.Is(err, ErrArtifactNotFound) {
+		if err := Reconcile(context.Background(), f, []ArtifactRef{proxyRef}, "running-prod", false); !errors.Is(err, ErrArtifactNotFound) {
 			t.Fatalf("unclassified 404 = %v, want ErrArtifactNotFound", err)
 		}
 	})
@@ -210,7 +210,7 @@ func TestReconcile(t *testing.T) {
 					labeled:    []ArtifactRef{api, old},
 					listErr:    tc.listErr,
 				}
-				err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "prod", true)
+				err := Reconcile(context.Background(), f, []ArtifactRef{api, worker}, "running-prod", true)
 				if (err != nil) != tc.wantErr {
 					t.Fatalf("err = %v, wantErr = %t", err, tc.wantErr)
 				}
@@ -227,17 +227,17 @@ func TestRun(t *testing.T) {
 
 	t.Run("labels discovered images", func(t *testing.T) {
 		f := &fakeHarbor{labelID: 7}
-		if err := Run(context.Background(), "prod", false, &fakeDiscovery{images: []ArtifactRef{ref}}, f); err != nil {
+		if err := Run(context.Background(), "in-use-prod", false, &fakeDiscovery{images: []ArtifactRef{ref}}, f); err != nil {
 			t.Fatalf("Run: %v", err)
 		}
-		if f.ensuredName != "running-prod" || !reflect.DeepEqual(f.added, []ArtifactRef{ref}) {
+		if f.ensuredName != "in-use-prod" || !reflect.DeepEqual(f.added, []ArtifactRef{ref}) {
 			t.Errorf("ensured=%q added=%v", f.ensuredName, f.added)
 		}
 	})
 
 	t.Run("propagates discovery error without touching harbor", func(t *testing.T) {
 		f := &fakeHarbor{labelID: 7}
-		if err := Run(context.Background(), "prod", false, &fakeDiscovery{err: errors.New("api down")}, f); err == nil {
+		if err := Run(context.Background(), "in-use-prod", false, &fakeDiscovery{err: errors.New("api down")}, f); err == nil {
 			t.Fatal("expected discovery error")
 		}
 		if f.ensuredName != "" || f.added != nil || f.removed != nil {

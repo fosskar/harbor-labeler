@@ -6,6 +6,7 @@ in
 _args: {
   onSchedule.update-flake-inputs = {
     when = {
+      dayOfWeek = [ "Mon" ];
       hour = 0;
       minute = 0;
     };

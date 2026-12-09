@@ -1,8 +1,8 @@
 # harbor-labeler
 
 A Kubernetes CronJob that labels container images in [Harbor](https://goharbor.io/)
-with `running-<cluster>` while pods in your cluster use them, and removes the
-label once they don't.
+with a global label (default `running-<cluster>`, or any custom `LABEL_NAME`)
+while pods in your cluster use them, and removes the label once they don't.
 
 Harbor knows what it stores, not what your clusters run. `harbor-labeler`
 bridges that gap by digest, safely across multiple clusters.
@@ -66,7 +66,7 @@ Store `HARBOR_PASSWORD` in a Kubernetes Secret and install the chart:
 ```yaml
 # values.yaml
 harborLabeler:
-  schedule: "*/5 * * * *"
+  schedule: "0 * * * *"
   env:
     HARBOR_URL: "https://harbor.example.com"
     HARBOR_USERNAME: "robot$labeler"
@@ -91,7 +91,8 @@ and a NetworkPolicy allowing DNS plus TCP ports `443` and `6443` (adjust
 | `HARBOR_URL` | yes | Harbor base URL (e.g. `https://harbor.example.com`). Its host (including port) filters which cluster images match. |
 | `HARBOR_USERNAME` | yes | Harbor user or robot account |
 | `HARBOR_PASSWORD` | yes | Password or robot token |
-| `CLUSTER_NAME` | yes | Cluster identifier; manages global label `running-<name>` |
+| `CLUSTER_NAME` | unless `LABEL_NAME` is set | Cluster identifier; manages global label `running-<name>` |
+| `LABEL_NAME` | no | Custom Harbor global label name; overrides `running-<CLUSTER_NAME>` (and makes `CLUSTER_NAME` optional) |
 | `POD_PHASES` | no | Comma-separated phases (`Pending`, `Running`, `Succeeded`, `Failed`, `Unknown`), case-insensitive. Unset: all pods count, including completed Jobs until deleted. |
 | `DRY_RUN` | no | `true` logs planned label changes without writing to Harbor (`harborLabeler.dryRun` in Helm). |
 

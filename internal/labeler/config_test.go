@@ -15,6 +15,7 @@ func TestLoadConfig(t *testing.T) {
 		t.Setenv("HARBOR_USERNAME", "robot$labeler")
 		t.Setenv("HARBOR_PASSWORD", "secret")
 		t.Setenv("CLUSTER_NAME", "prod")
+		t.Setenv("LABEL_NAME", "")
 		t.Setenv("POD_PHASES", "")
 		t.Setenv("DRY_RUN", "")
 	}
@@ -25,10 +26,28 @@ func TestLoadConfig(t *testing.T) {
 		check func(t *testing.T, cfg Config)
 	}{
 		{
-			name: "derives registry host from harbor url",
+			name: "derives registry host and default label from cluster name",
 			check: func(t *testing.T, cfg Config) {
-				if cfg.RegistryHost != "harbor.example.com" || cfg.DryRun || cfg.PodPhases != nil {
+				if cfg.RegistryHost != "harbor.example.com" || cfg.LabelName != "running-prod" || cfg.DryRun || cfg.PodPhases != nil {
 					t.Errorf("unexpected defaults: %+v", cfg)
+				}
+			},
+		},
+		{
+			name: "LABEL_NAME overrides CLUSTER_NAME",
+			env:  map[string]string{"LABEL_NAME": "in-use-eu"},
+			check: func(t *testing.T, cfg Config) {
+				if cfg.LabelName != "in-use-eu" {
+					t.Errorf("LabelName = %q, want in-use-eu", cfg.LabelName)
+				}
+			},
+		},
+		{
+			name: "LABEL_NAME works without CLUSTER_NAME",
+			env:  map[string]string{"CLUSTER_NAME": "", "LABEL_NAME": "prod-active"},
+			check: func(t *testing.T, cfg Config) {
+				if cfg.LabelName != "prod-active" {
+					t.Errorf("LabelName = %q, want prod-active", cfg.LabelName)
 				}
 			},
 		},
@@ -85,7 +104,7 @@ func TestLoadConfig(t *testing.T) {
 		{"missing HARBOR_URL", "HARBOR_URL", "", "HARBOR_URL"},
 		{"missing HARBOR_USERNAME", "HARBOR_USERNAME", "", "HARBOR_USERNAME"},
 		{"missing HARBOR_PASSWORD", "HARBOR_PASSWORD", "", "HARBOR_PASSWORD"},
-		{"missing CLUSTER_NAME", "CLUSTER_NAME", "", "CLUSTER_NAME"},
+		{"missing CLUSTER_NAME and LABEL_NAME", "CLUSTER_NAME", "", "LABEL_NAME"},
 		{"invalid url", "HARBOR_URL", "not-a-url", "HARBOR_URL"},
 		{"invalid DRY_RUN", "DRY_RUN", "1", "DRY_RUN"},
 		{"unknown pod phase", "POD_PHASES", "Sleeping", "POD_PHASES"},

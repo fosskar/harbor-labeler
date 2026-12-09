@@ -77,8 +77,9 @@ nix develop -c ./e2e/run.sh # full e2e; docker required, Linux only
 - No new dependencies without asking — direct deps are only
   `k8s.io/{api,apimachinery,client-go}`; Harbor client is raw `net/http`.
 - Config is env-only (`LoadConfig`): `HARBOR_URL`, `HARBOR_USERNAME`,
-  `HARBOR_PASSWORD`, `CLUSTER_NAME` required; `POD_PHASES` and `DRY_RUN`
-  optional.
+  `HARBOR_PASSWORD`, plus `CLUSTER_NAME` (defaults label to
+  `running-<CLUSTER_NAME>`) or `LABEL_NAME` (custom global label);
+  `POD_PHASES` and `DRY_RUN` optional.
 - `nix/package.nix` `version = "..."` is the single source of truth for
   releases; `Chart.yaml` stays `0.1.0` and is overridden at package time.
 - Atomic commits with area prefixes (`labeler:`, `chart:`, `ci:`, `nix:`,

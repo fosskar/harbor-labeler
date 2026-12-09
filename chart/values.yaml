@@ -38,7 +38,7 @@ harborLabeler:
   # fsGroup controls volume ownership and is only valid at pod level.
   podSecurityContext:
     fsGroup: 3000
-  schedule: "*/5 * * * *"
+  schedule: "0 * * * *"
   suspend: false
   completions: 1
   # Preview changes without writing to Harbor.
@@ -53,6 +53,8 @@ harborLabeler:
   restartPolicy: "Never"
   # Environment variables for the container.
   # For HARBOR_PASSWORD prefer a Secret via envFrom below.
+  # Optional: LABEL_NAME overrides the default "running-<CLUSTER_NAME>" label
+  # (and makes CLUSTER_NAME optional).
   # Optional: POD_PHASES ("Running" or a comma-separated phase list)
   # restricts image discovery; unset, every pod object counts.
   env:
@@ -60,6 +62,7 @@ harborLabeler:
     HARBOR_USERNAME: ""
     HARBOR_PASSWORD: ""
     CLUSTER_NAME: ""
+    LABEL_NAME: ""
   # Optional envFrom sources, e.g. a Secret holding HARBOR_PASSWORD:
   # envFrom:
   #   - secretRef:

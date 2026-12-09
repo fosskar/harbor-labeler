@@ -3,10 +3,10 @@
 ## Project Overview
 
 harbor-labeler is a single-shot Go binary, deployed as a Kubernetes CronJob,
-that marks container images in a Harbor registry with a global
-`running-<CLUSTER_NAME>` label while they run in the cluster and detaches the
-label once they don't. Multi-cluster safe — each cluster only touches its own
-label.
+that marks container images in a Harbor registry with a global label (default
+`running-<CLUSTER_NAME>`, or custom `LABEL_NAME`) while they run in the
+cluster and detaches the label once they don't. Multi-cluster safe — each
+cluster only touches its own label.
 
 ## Architecture & Data Flow
 
@@ -53,6 +53,9 @@ cmd/harbor-labeler/main.go        wiring only
 - `chart/` — Helm chart (CronJob, RBAC, ServiceAccount, NetworkPolicy,
   optional custom-CA ConfigMap, optional PrometheusRule)
 - `nix/` — package, OCI image, devshell, treefmt, nixbot effects
+- `.github/workflows/` — `e2e.yml` + `e2e-skip.yml` (mirrored `paths` /
+  `paths-ignore` filters must stay in sync) and `publish.yml` (runs after
+  `e2e` on `main`; releases when `nix/package.nix` version is new in GHCR)
 - `docs/` — `DECISIONS.md` (append-only design decision record)
 
 ## Development Commands

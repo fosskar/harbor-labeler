@@ -38,7 +38,9 @@ harborLabeler:
   # fsGroup controls volume ownership and is only valid at pod level.
   podSecurityContext:
     fsGroup: 3000
-  schedule: "* * * * *"
+  schedule: "*/5 * * * *"
+  suspend: false
+  completions: 1
   # Preview changes without writing to Harbor.
   dryRun: false
   failedJobsHistoryLimit: 10

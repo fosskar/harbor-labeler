@@ -11,11 +11,11 @@ spec:
   concurrencyPolicy: "Forbid"
   failedJobsHistoryLimit: {{ .Values.harborLabeler.failedJobsHistoryLimit }}
   successfulJobsHistoryLimit: {{ .Values.harborLabeler.successfulJobsHistoryLimit }}
-  suspend: {{ .Values.suspend | default false }}
+  suspend: {{ .Values.harborLabeler.suspend | default false }}
   jobTemplate:
     spec:
       parallelism: 1
-      completions: {{ .Values.completions | default 1 }}
+      completions: {{ .Values.harborLabeler.completions | default 1 }}
       # zero is valid, so do not use Helm's default function here
       backoffLimit: {{ .Values.harborLabeler.backoffLimit }}
       ttlSecondsAfterFinished: {{ .Values.harborLabeler.podttl | default 3600 }}

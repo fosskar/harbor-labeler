@@ -28,9 +28,9 @@ spec:
             summary: harbor-labeler job failed
             description: >-
               A harbor-labeler job in namespace
-              {{ .Release.Namespace }} has failed. While the
-              labeler is not running, newly deployed images are not marked as
-              in-use and Harbor retention may delete them.
+              {{ .Release.Namespace }} has failed. While the labeler is not
+              running, newly deployed images are not labeled as in-use in
+              Harbor.
         - alert: HarborLabelerNoRecentSuccess
           expr: >-
             time()
@@ -44,6 +44,5 @@ spec:
               No harbor-labeler run in namespace
               {{ .Release.Namespace }} has succeeded in the
               last {{ .Values.monitoring.maxAgeSeconds }} seconds. Newly
-              deployed images are not marked as in-use and Harbor retention
-              may delete them.
+              deployed images are not labeled as in-use in Harbor.
 {{- end }}

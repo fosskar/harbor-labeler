@@ -115,7 +115,7 @@ kind load docker-image "harbor-labeler:${version}" --name "$cluster_name"
 log "installing harbor-labeler chart (suspended; the test triggers runs)"
 helm upgrade --install harbor-labeler "$repo_root/chart" \
   --namespace "$labeler_namespace" --create-namespace \
-  --set suspend=true \
+  --set harborLabeler.suspend=true \
   --set harborLabeler.image.registry="" \
   --set harborLabeler.image.repository=harbor-labeler \
   --set-string harborLabeler.image.tag="$version" \

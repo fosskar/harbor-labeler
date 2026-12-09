@@ -33,8 +33,9 @@ release, then runs `go test -tags e2e ./e2e/...` with ordered subtests:
 
 ## Not covered here
 
-- **CronJob schedule firing** — the chart is installed with `suspend=true`
-  and the test creates a Job from the CronJob template.
+- **CronJob schedule firing** — the chart is installed with
+  `harborLabeler.suspend=true` and the test creates a Job from the CronJob
+  template.
 - **Custom CA TLS mounts** — all three `customCAs` chart variants
   (`configMap`, `secret`, inline `certificates`) and `SSL_CERT_DIR` wiring
   are verified via `helm template` in `nix flake check`.

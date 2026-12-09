@@ -17,9 +17,9 @@ spec:
         # metric instead of the job name.
         - alert: HarborLabelerJobFailed
           expr: >-
-            kube_job_failed{condition="true", namespace="{{ include "harbor-labeler.namespace" . }}"}
+            kube_job_failed{condition="true", namespace="{{ .Release.Namespace }}"}
             * on (namespace, job_name) group_left ()
-            kube_job_owner{namespace="{{ include "harbor-labeler.namespace" . }}", owner_kind="CronJob", owner_name="{{ include "harbor-labeler.fullname" . }}"}
+            kube_job_owner{namespace="{{ .Release.Namespace }}", owner_kind="CronJob", owner_name="{{ include "harbor-labeler.fullname" . }}"}
             > 0
           for: 15m
           labels:
@@ -28,13 +28,13 @@ spec:
             summary: harbor-labeler job failed
             description: >-
               A harbor-labeler job in namespace
-              {{ include "harbor-labeler.namespace" . }} has failed. While the
+              {{ .Release.Namespace }} has failed. While the
               labeler is not running, newly deployed images are not marked as
               in-use and Harbor retention may delete them.
         - alert: HarborLabelerNoRecentSuccess
           expr: >-
             time()
-            - max(kube_cronjob_status_last_successful_time{namespace="{{ include "harbor-labeler.namespace" . }}", cronjob="{{ include "harbor-labeler.fullname" . }}"})
+            - max(kube_cronjob_status_last_successful_time{namespace="{{ .Release.Namespace }}", cronjob="{{ include "harbor-labeler.fullname" . }}"})
             > {{ .Values.monitoring.maxAgeSeconds }}
           labels:
             severity: critical
@@ -42,7 +42,7 @@ spec:
             summary: harbor-labeler has not succeeded recently
             description: >-
               No harbor-labeler run in namespace
-              {{ include "harbor-labeler.namespace" . }} has succeeded in the
+              {{ .Release.Namespace }} has succeeded in the
               last {{ .Values.monitoring.maxAgeSeconds }} seconds. Newly
               deployed images are not marked as in-use and Harbor retention
               may delete them.

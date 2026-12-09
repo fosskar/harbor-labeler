@@ -9,7 +9,8 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app: {{ template "harbor-labeler.name" . }}
+      app.kubernetes.io/name: {{ include "harbor-labeler.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
   policyTypes:
     - Ingress
     - Egress

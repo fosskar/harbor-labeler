@@ -7,7 +7,7 @@ _args: {
   onSchedule.update-flake-inputs = {
     when = {
       dayOfWeek = [ "Mon" ];
-      hour = 0;
+      hour = 11;
       minute = 0;
     };
     # nixbot mounts a pushable clone of the effect's commit at
